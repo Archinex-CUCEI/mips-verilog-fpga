@@ -1,0 +1,30 @@
+# Quartus
+db/
+incremental_db/
+output_files/
+simulation/
+*.qws
+*.rpt
+*.summary
+*.smsg
+*.jdi
+*.pof
+*.sof
+*.done
+
+# Vivado
+*.jou
+*.log
+*.str
+.Xil/
+*.runs/
+*.cache/
+*.hw/
+*.sim/
+*.ip_user_files/
+
+# General
+*.vcd
+*.wlf
+work/
+transcript
