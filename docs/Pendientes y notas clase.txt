@@ -1,8 +1,0 @@
---------------------Pedientes--------------------
-- Checar Pedientes del GitHub
-- Confirmar que todos clonaron el repo y probar un ciclo: commit, push y pull.
-- Decidir qué instrucciones del MIPS vamos a implementar y dibujar el datapath.
-- Repartir módulos y anotarlos en docs/roles.md.
-- Preguntarle al profe el modelo de la tarjeta FPGA y cuándo nos la presta.
-
---------------------Notas Clase--------------------
