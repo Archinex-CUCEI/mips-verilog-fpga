@@ -1,0 +1,27 @@
+// Imagen de prueba: un byte por linea, big-endian
+// 0x0000: add $t2,$t0,$t1  = 01095021
+01
+09
+50
+21
+// 0x0004: sub $t3,$t0,$t1  = 01095823
+01
+09
+58
+23
+// 0x0008: lw  $t0,4($zero) = 8C080004
+8C
+08
+00
+04
+// 0x000C: j 0              = 08000000
+08
+00
+00
+00
+// 0x0FFC: ultima palabra   = DEADBEEF
+@0FFC
+DE
+AD
+BE
+EF
