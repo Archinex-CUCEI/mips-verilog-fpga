@@ -1,79 +1,147 @@
-// Unidad de control (FSM multiciclo) - version solo tipo R
-// Camino: F0->F1->F2->F3->DEC->EX_R->WB_R->F0   (7 ciclos)
-// Cualquier opcode != 0, funct ilegal o PC invalido -> HALT.
+// Unidad de control (FSM multiciclo) - conjunto completo de 12 instrucciones
+// Una transicion de estado por cada pulso de en (habilitador global).
+//
+// Ciclos por instruccion:
+//   tipo R : FETCH, DEC, EXR, WBR            (4)
+//   addi/ori: FETCH, DEC, EXI, WBI           (4)
+//   lw     : FETCH, DEC, ADDR, LW, WBLW      (5)
+//   sw     : FETCH, DEC, ADDR, SW            (4)
+//   beq/bne: FETCH, DEC, BR                  (3)
+//   j      : FETCH, DEC, J                   (3)
+//
+// Cualquier PC invalido, opcode desconocido, funct ilegal o acceso invalido a
+// memoria de datos lleva a HALT (estado 15) sin escribir; solo el reset sale.
 module control_fsm (
     input            clk,
     input            rst,
+    input            en,
     input      [5:0] opcode,
-    input            pc_bad,        // PC desalineado o fuera de la ROM (valido en F0)
-    input            illegal_funct, // funct no soportado (valido en EX_R)
+    input            pc_bad,        // PC desalineado o fuera de la ROM (valido en FETCH)
+    input            illegal_funct, // funct no soportado (valido en EXR)
+    input            zero,          // bandera de la ALU (valida en BR)
+    input            mem_falla,     // acceso invalido a memoria de datos (valido en LW y SW)
 
     output reg       PCWrite,
     output reg [1:0] PCSource,      // 00 PC+4 | 01 ALUOut | 10 jump
     output reg       IRWrite,
-    output reg [1:0] IRB,           // byte de IR a cargar
     output reg       PCIRWrite,
     output reg       ALUSrcA,       // 0 PC | 1 A
     output reg [1:0] ALUSrcB,       // 00 B | 01 imm | 11 imm<<2
-    output reg [1:0] ALUOp,
+    output reg [1:0] ALUOp,         // 00 suma | 01 resta | 10 funct | 11 OR
+    output reg       ExtOp,         // 1 = extension con ceros (ori)
     output reg       RegWrite,
     output reg       RegDst,        // 0 rt | 1 rd
+    output reg       MemtoReg,      // 0 ALUOut | 1 MDR
+    output reg       MemRead,
+    output reg       MemWrite,
     output reg       Halt,
     output reg [3:0] state
 );
-    localparam F0   = 4'd0,
-               F1   = 4'd1,
-               F2   = 4'd2,
-               F3   = 4'd3,
-               DEC  = 4'd4,
-               EX_R = 4'd5,
-               WB_R = 4'd6,
-               HALT = 4'd15;
+    localparam OP_R    = 6'h00,
+               OP_J    = 6'h02,
+               OP_BEQ  = 6'h04,
+               OP_BNE  = 6'h05,
+               OP_ADDI = 6'h09,
+               OP_ORI  = 6'h0D,
+               OP_LW   = 6'h23,
+               OP_SW   = 6'h2B;
+
+    localparam FETCH = 4'd0,
+               DEC   = 4'd1,
+               EXR   = 4'd2,
+               WBR   = 4'd3,
+               EXI   = 4'd4,
+               WBI   = 4'd5,
+               ADDR  = 4'd6,
+               LW    = 4'd7,
+               WBLW  = 4'd8,
+               SW    = 4'd9,
+               BR    = 4'd10,
+               J     = 4'd11,
+               HALT  = 4'd15;
 
     reg [3:0] next_state;
 
-    // Registro de estado
+    // Registro de estado: avanza solo con en
     always @(posedge clk) begin
-        if (rst) state <= F0;
-        else     state <= next_state;
+        if (rst)      state <= FETCH;
+        else if (en)  state <= next_state;
     end
 
     // Siguiente estado
     always @(*) begin
         next_state = HALT;
         case (state)
-            F0:   next_state = pc_bad ? HALT : F1;
-            F1:   next_state = F2;
-            F2:   next_state = F3;
-            F3:   next_state = DEC;
-            DEC:  next_state = (opcode == 6'h00) ? EX_R : HALT;
-            EX_R: next_state = illegal_funct ? HALT : WB_R;
-            WB_R: next_state = F0;
+            FETCH: next_state = pc_bad ? HALT : DEC;
+            DEC: begin
+                case (opcode)
+                    OP_R:               next_state = EXR;
+                    OP_ADDI, OP_ORI:    next_state = EXI;
+                    OP_LW, OP_SW:       next_state = ADDR;
+                    OP_BEQ, OP_BNE:     next_state = BR;
+                    OP_J:               next_state = J;
+                    default:            next_state = HALT;
+                endcase
+            end
+            EXR:  next_state = illegal_funct ? HALT : WBR;
+            WBR:  next_state = FETCH;
+            EXI:  next_state = WBI;
+            WBI:  next_state = FETCH;
+            ADDR: next_state = (opcode == OP_LW) ? LW : SW;
+            LW:   next_state = mem_falla ? HALT : WBLW;
+            WBLW: next_state = FETCH;
+            SW:   next_state = mem_falla ? HALT : FETCH;
+            BR:   next_state = FETCH;
+            J:    next_state = FETCH;
             default: next_state = HALT;
         endcase
     end
 
-    // Salidas de control (Moore)
+    // Salidas de control
     always @(*) begin
         PCWrite   = 1'b0;
         PCSource  = 2'b00;
         IRWrite   = 1'b0;
-        IRB       = 2'b00;
         PCIRWrite = 1'b0;
         ALUSrcA   = 1'b0;
         ALUSrcB   = 2'b00;
         ALUOp     = 2'b00;
+        ExtOp     = 1'b0;
         RegWrite  = 1'b0;
         RegDst    = 1'b0;
+        MemtoReg  = 1'b0;
+        MemRead   = 1'b0;
+        MemWrite  = 1'b0;
         Halt      = 1'b0;
         case (state)
-            F0:   begin IRWrite = 1'b1; IRB = 2'd0; PCIRWrite = 1'b1; end
-            F1:   begin IRWrite = 1'b1; IRB = 2'd1; end
-            F2:   begin IRWrite = 1'b1; IRB = 2'd2; end
-            F3:   begin IRWrite = 1'b1; IRB = 2'd3; PCWrite = 1'b1; PCSource = 2'b00; end
-            DEC:  begin ALUSrcA = 1'b0; ALUSrcB = 2'b11; ALUOp = 2'b00; end
-            EX_R: begin ALUSrcA = 1'b1; ALUSrcB = 2'b00; ALUOp = 2'b10; end
-            WB_R: begin RegWrite = 1'b1; RegDst = 1'b1; end
+            FETCH: begin
+                // Con PC invalido no se carga el IR ni se mueve el PC
+                if (!pc_bad) begin
+                    IRWrite   = 1'b1;
+                    PCIRWrite = 1'b1;
+                    PCWrite   = 1'b1;
+                    PCSource  = 2'b00;
+                end
+            end
+            DEC:  begin ALUSrcA = 1'b0; ALUSrcB = 2'b11; ALUOp = 2'b00; end   // destino de salto en ALUOut
+            EXR:  begin ALUSrcA = 1'b1; ALUSrcB = 2'b00; ALUOp = 2'b10; end
+            WBR:  begin RegWrite = 1'b1; RegDst = 1'b1; MemtoReg = 1'b0; end
+            EXI:  begin
+                ALUSrcA = 1'b1; ALUSrcB = 2'b01;
+                if (opcode == OP_ORI) begin ALUOp = 2'b11; ExtOp = 1'b1; end
+                else                  begin ALUOp = 2'b00; ExtOp = 1'b0; end
+            end
+            WBI:  begin RegWrite = 1'b1; RegDst = 1'b0; MemtoReg = 1'b0; end
+            ADDR: begin ALUSrcA = 1'b1; ALUSrcB = 2'b01; ALUOp = 2'b00; end
+            LW:   begin MemRead = 1'b1; end
+            WBLW: begin RegWrite = 1'b1; RegDst = 1'b0; MemtoReg = 1'b1; end
+            SW:   begin MemWrite = 1'b1; end
+            BR:   begin
+                ALUSrcA = 1'b1; ALUSrcB = 2'b00; ALUOp = 2'b01;
+                PCSource = 2'b01;
+                PCWrite  = (opcode == OP_BEQ) ? zero : ~zero;
+            end
+            J:    begin PCWrite = 1'b1; PCSource = 2'b10; end
             HALT: begin Halt = 1'b1; end
             default: begin Halt = 1'b1; end
         endcase

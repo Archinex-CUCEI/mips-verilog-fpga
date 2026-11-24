@@ -1,10 +1,14 @@
-
+// MIPS_Top.v  -  MIPS multiciclo de 32 bits (12 instrucciones)
+// Todo corre con el reloj de 50 MHz; "en" avanza un estado de la FSM.
 module MIPS_Top #(
-    parameter ROM_BYTES = 64,
-    parameter INIT_FILE = "SRC/prog_R.hex"
+    parameter ROM_BYTES = 4096,
+    parameter INIT_FILE = "programa.hex",
+    parameter RAM_BYTES = 4096,
+    parameter DATA_FILE = ""
 )(
     input         clk,
     input         rst,           // reset sincrono, activo en alto
+    input         en,            // habilitador global (un estado por pulso)
 
     // Observacion (LED, displays, Signal Tap, testbench)
     output [31:0] dbg_pc,
@@ -14,14 +18,18 @@ module MIPS_Top #(
     output [31:0] dbg_A,
     output [31:0] dbg_B,
     output [31:0] dbg_aluout,
+    output [31:0] dbg_mdr,
+    input  [4:0]  dbg_reg_addr,  // registro a mostrar
+    output [31:0] dbg_reg_data,
     output        halt
 );
     // ---------------- Registros de arquitectura e intermedios ----------------
     reg [31:0] PC;
     reg [31:0] PC_IR;      // PC de la instruccion actual
-    reg [31:0] IR;         // palabra de instruccion ensamblada con 4 bytes
-    reg [31:0] A, B;       // operandos
-    reg [31:0] ALUOut;     // resultado de ALU
+    reg [31:0] IR;
+    reg [31:0] A, B;
+    reg [31:0] ALUOut;
+    wire [31:0] MDR;       // registro de salida de la memoria de datos
 
     // ---------------- Campos de la instruccion ----------------
     wire [5:0]  opcode = IR[31:26];
@@ -33,22 +41,25 @@ module MIPS_Top #(
     wire [25:0] jidx   = IR[25:0];
 
     // ---------------- Senales de control ----------------
-    wire        PCWrite, IRWrite, PCIRWrite, ALUSrcA, RegWrite, RegDst, Halt;
-    wire [1:0]  PCSource, IRB, ALUSrcB, ALUOp;
+    wire        PCWrite, IRWrite, PCIRWrite, ALUSrcA, ExtOp;
+    wire        RegWrite, RegDst, MemtoReg, MemRead, MemWrite, Halt;
+    wire [1:0]  PCSource, ALUSrcB, ALUOp;
     wire [3:0]  state;
     wire [3:0]  ALUControl;
-    wire        illegal_funct;
+    wire        illegal_funct, mem_falla, zero;
 
     // PC invalido: desalineado o sin espacio para 4 bytes en la ROM
     wire pc_bad = (PC[1:0] != 2'b00) || (PC > (ROM_BYTES - 4));
 
     control_fsm u_ctrl (
-        .clk(clk), .rst(rst),
+        .clk(clk), .rst(rst), .en(en),
         .opcode(opcode), .pc_bad(pc_bad), .illegal_funct(illegal_funct),
+        .zero(zero), .mem_falla(mem_falla),
         .PCWrite(PCWrite), .PCSource(PCSource),
-        .IRWrite(IRWrite), .IRB(IRB), .PCIRWrite(PCIRWrite),
-        .ALUSrcA(ALUSrcA), .ALUSrcB(ALUSrcB), .ALUOp(ALUOp),
-        .RegWrite(RegWrite), .RegDst(RegDst),
+        .IRWrite(IRWrite), .PCIRWrite(PCIRWrite),
+        .ALUSrcA(ALUSrcA), .ALUSrcB(ALUSrcB), .ALUOp(ALUOp), .ExtOp(ExtOp),
+        .RegWrite(RegWrite), .RegDst(RegDst), .MemtoReg(MemtoReg),
+        .MemRead(MemRead), .MemWrite(MemWrite),
         .Halt(Halt), .state(state)
     );
 
@@ -57,46 +68,54 @@ module MIPS_Top #(
         .ALUControl(ALUControl), .illegal(illegal_funct)
     );
 
-    // ---------------- Memoria de instrucciones (1 byte por lectura) ----------------
-    wire [31:0] rom_addr = {PC[31:2], IRB};
-    wire [7:0]  rom_byte;
+    // ---------------- Memoria de instrucciones (byte, big-endian) ----------------
+    wire [31:0] instr;
+    wire [7:0]  ib0, ib1, ib2, ib3;
 
-    imem #(.ROM_BYTES(ROM_BYTES), .INIT_FILE(INIT_FILE)) u_imem (
-        .addr(rom_addr), .data(rom_byte)
+    memoria_instrucciones #(.MEM_BYTES(ROM_BYTES), .ARCHIVO(INIT_FILE)) u_imem (
+        .dir(PC), .instr(instr),
+        .byte0(ib0), .byte1(ib1), .byte2(ib2), .byte3(ib3)
     );
 
     // ---------------- Banco de registros ----------------
     wire [31:0] rd1, rd2;
     wire [4:0]  wa = RegDst ? rd : rt;
+    wire [31:0] wd = MemtoReg ? MDR : ALUOut;
 
-    regfile u_rf (
-        .clk(clk), .rst(rst),
+    banco_registros u_rf (
+        .clk(clk), .rst(rst), .en(en),
         .we(RegWrite), .ra1(rs), .ra2(rt),
-        .wa(wa), .wd(ALUOut),
-        .rd1(rd1), .rd2(rd2)
+        .wa(wa), .wd(wd),
+        .rd1(rd1), .rd2(rd2),
+        .dbg_addr(dbg_reg_addr), .dbg_data(dbg_reg_data)
     );
 
     // ---------------- Extension de inmediato y ALU ----------------
-    wire [31:0] imm_sext = {{16{imm[15]}}, imm};
-    wire [31:0] imm_zext = {16'b0, imm};      // ori (siguiente fase); ExtOp = 0
+    wire [31:0] imm_ext;
+    extension u_ext (.in(imm), .ext_cero(ExtOp), .y(imm_ext));
+
     wire [31:0] alu_a = ALUSrcA ? A : PC;
     reg  [31:0] alu_b;
 
     always @(*) begin
         case (ALUSrcB)
             2'b00:   alu_b = B;
-            2'b01:   alu_b = imm_sext;           // (ExtOp se agrega con tipo I)
-            2'b11:   alu_b = imm_sext << 2;
+            2'b01:   alu_b = imm_ext;
+            2'b11:   alu_b = imm_ext << 2;
             default: alu_b = 32'd0;
         endcase
     end
 
     wire [31:0] alu_result;
-    wire        zero;
 
-    alu u_alu (
-        .A(alu_a), .B(alu_b), .ALUControl(ALUControl),
-        .Result(alu_result), .Zero(zero)
+    alu u_alu (.a(alu_a), .b(alu_b), .op(ALUControl), .y(alu_result), .zero(zero));
+
+    // ---------------- Memoria de datos ----------------
+    memoria_datos #(.RAM_BYTES(RAM_BYTES), .INIT_FILE(DATA_FILE)) u_dmem (
+        .clk(clk), .en(en),
+        .addr(ALUOut), .wdata(B),
+        .re(MemRead), .we(MemWrite),
+        .mdr(MDR), .falla(mem_falla)
     );
 
     // ---------------- Siguiente PC ----------------
@@ -110,7 +129,7 @@ module MIPS_Top #(
         endcase
     end
 
-    // ---------------- Actualizacion de registros (reloj comun con habilitaciones) ----------------
+    // ---------------- Actualizacion de registros (reloj comun con en) ----------------
     always @(posedge clk) begin
         if (rst) begin
             PC     <= 32'd0;
@@ -119,18 +138,10 @@ module MIPS_Top #(
             A      <= 32'd0;
             B      <= 32'd0;
             ALUOut <= 32'd0;
-        end else begin
+        end else if (en) begin
             if (PCIRWrite) PC_IR <= PC;
             if (PCWrite)   PC    <= pc_next;
-
-            if (IRWrite) begin
-                case (IRB)
-                    2'd0: IR[31:24] <= rom_byte;
-                    2'd1: IR[23:16] <= rom_byte;
-                    2'd2: IR[15:8]  <= rom_byte;
-                    2'd3: IR[7:0]   <= rom_byte;
-                endcase
-            end
+            if (IRWrite)   IR    <= instr;
 
             A      <= rd1;
             B      <= rd2;
@@ -146,5 +157,6 @@ module MIPS_Top #(
     assign dbg_A      = A;
     assign dbg_B      = B;
     assign dbg_aluout = ALUOut;
+    assign dbg_mdr    = MDR;
     assign halt       = Halt;
 endmodule
