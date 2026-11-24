@@ -1,0 +1,123 @@
+// DE10_Top - Envoltura de MIPS_Top para la DE10-Lite (MAX 10 10M50DAF484C7G)
+//
+// CONTROLES
+//   KEY[0]    Reset (activo en bajo)
+//   KEY[1]    Paso (activo en bajo, con antirrebote)
+//   SW[0]     0 = paso manual | 1 = ejecucion continua a reloj lento
+//   SW[1]     (paso manual) 0 = un paso = una ETAPA/ciclo | 1 = un paso = una INSTRUCCION completa
+//   SW[3:2]   (continuo) velocidad: 00 = 1 Hz | 01 = 4 Hz | 10 = 16 Hz | 11 = 50 MHz
+//   SW[9:8]   dato en HEX3..HEX0: 00 = PC[15:0] | 01 = IR[31:16] | 10 = IR[15:0] | 11 = ALUOut[15:0]
+//
+// DISPLAYS
+//   HEX3..HEX0  dato elegido con SW[9:8] (por defecto PC en hexadecimal)
+//   HEX4        estado de la FSM: 0=F0 1=F1 2=F2 3=F3 4=DEC 5=EX_R 6=WB_R F=HALT
+//   HEX5        codigo de falla: 0 sin falla | 1 PC invalido | 2 opcode ilegal | 3 funct ilegal
+//               (el punto decimal de HEX5 se enciende en HALT)
+//
+// LEDR
+//   LEDR[3:0]   estado de la FSM (binario)
+//   LEDR[4]     ejecutando una instruccion completa (paso por instruccion en curso)
+//   LEDR[5]     destello cada vez que se habilita un ciclo
+//   LEDR[6]     modo continuo
+//   LEDR[8:7]   codigo de falla
+//   LEDR[9]     HALT (falla o fin del programa)
+module DE10_Top #(
+    parameter ROM_BYTES = 64,
+    parameter INIT_FILE = "prog_R.hex"     // copiar SRC/prog_R.hex a la carpeta del proyecto Quartus
+)(
+    input         MAX10_CLK1_50,
+    input  [1:0]  KEY,
+    input  [9:0]  SW,
+    output [9:0]  LEDR,
+    output [7:0]  HEX0,
+    output [7:0]  HEX1,
+    output [7:0]  HEX2,
+    output [7:0]  HEX3,
+    output [7:0]  HEX4,
+    output [7:0]  HEX5
+);
+    wire clk = MAX10_CLK1_50;
+
+    // ---------------- Reset sincronizado ----------------
+    reg [1:0] rst_sync = 2'b11;
+    always @(posedge clk) rst_sync <= {rst_sync[0], ~KEY[0]};
+    wire rst = rst_sync[1];
+
+    // ---------------- Controles ----------------
+    wire sw_run  = SW[0];
+    wire sw_inst = SW[1];
+    wire [1:0] speed = SW[3:2];
+    wire [1:0] dsel  = SW[9:8];
+
+    wire press;
+    debounce_pulse u_deb (.clk(clk), .rst(rst), .btn_n(KEY[1]), .pulse(press));
+
+    wire tick;
+    tick_gen u_tick (.clk(clk), .rst(rst), .sel(speed), .tick(tick));
+
+    // ---------------- Habilitacion de avance ----------------
+    wire [31:0] dbg_pc, dbg_pc_ir, dbg_ir, dbg_A, dbg_B, dbg_aluout;
+    wire [3:0]  state;
+    wire        halt;
+    wire [1:0]  fault_code;
+
+    reg  stepping;                                   // paso por instruccion en curso
+    wire do_stage      = ~sw_run & ~sw_inst & press;
+    wire do_inst_start = ~sw_run &  sw_inst & press;
+    wire en = sw_run ? tick : (do_stage | do_inst_start | stepping);
+
+    always @(posedge clk) begin
+        if (rst || sw_run) stepping <= 1'b0;
+        else if (do_inst_start && !halt && state != 4'd6) stepping <= 1'b1;
+        else if (stepping && (state == 4'd6 || halt))     stepping <= 1'b0; // WB_R es la ultima etapa
+    end
+
+    // ---------------- Procesador ----------------
+    MIPS_Top #(.ROM_BYTES(ROM_BYTES), .INIT_FILE(INIT_FILE)) u_mips (
+        .clk(clk), .rst(rst), .en(en),
+        .dbg_pc(dbg_pc), .dbg_pc_ir(dbg_pc_ir), .dbg_ir(dbg_ir),
+        .dbg_state(state), .dbg_A(dbg_A), .dbg_B(dbg_B), .dbg_aluout(dbg_aluout),
+        .halt(halt), .fault_code(fault_code)
+    );
+
+    // ---------------- Displays ----------------
+    reg [15:0] disp16;
+    always @(*) begin
+        case (dsel)
+            2'b00:   disp16 = dbg_pc[15:0];
+            2'b01:   disp16 = dbg_ir[31:16];
+            2'b10:   disp16 = dbg_ir[15:0];
+            default: disp16 = dbg_aluout[15:0];
+        endcase
+    end
+
+    wire [6:0] s0, s1, s2, s3, s4, s5;
+    hex7seg d0 (.d(disp16[3:0]),   .seg(s0));
+    hex7seg d1 (.d(disp16[7:4]),   .seg(s1));
+    hex7seg d2 (.d(disp16[11:8]),  .seg(s2));
+    hex7seg d3 (.d(disp16[15:12]), .seg(s3));
+    hex7seg d4 (.d(state),         .seg(s4));
+    hex7seg d5 (.d({2'b00, fault_code}), .seg(s5));
+
+    assign HEX0 = {1'b1, s0};
+    assign HEX1 = {1'b1, s1};
+    assign HEX2 = {1'b1, s2};
+    assign HEX3 = {1'b1, s3};
+    assign HEX4 = {1'b1, s4};
+    assign HEX5 = {~halt, s5};          // punto decimal encendido (bajo) en HALT
+
+    // ---------------- LEDs ----------------
+    reg [21:0] stretch;                 // alarga el destello de "ciclo habilitado" (~80 ms)
+    always @(posedge clk) begin
+        if (rst)           stretch <= 22'd0;
+        else if (en)       stretch <= {22{1'b1}};
+        else if (stretch != 22'd0) stretch <= stretch - 22'd1;
+    end
+
+    assign LEDR[3:0] = state;
+    assign LEDR[4]   = stepping;
+    assign LEDR[5]   = (stretch != 22'd0);
+    assign LEDR[6]   = sw_run;
+    assign LEDR[8:7] = fault_code;
+    assign LEDR[9]   = halt;
+endmodule
