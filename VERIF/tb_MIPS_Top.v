@@ -17,11 +17,12 @@ module tb_MIPS_Top;
 
     // ---- instancia principal: programa completo, en rapido ----
     wire [31:0] pc_m, pci_m, ir_m, rg_m; wire [3:0] st_m; wire h_m;
+    wire [2:0]  fc_m;     // codigo de falla del programa principal
     MIPS_Top #(.INIT_FILE("prog_main.hex")) u_main (
         .clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(pc_m), .dbg_pc_ir(pci_m), .dbg_ir(ir_m), .dbg_state(st_m),
         .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_m), .halt(h_m));
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_m), .fault_code(fc_m), .halt(h_m));
 
     // ---- mismo programa con en lento ----
     wire [31:0] pc_s, pci_s, rg_s; wire h_s;
@@ -29,26 +30,32 @@ module tb_MIPS_Top;
         .clk(clk), .rst(rst), .en(en_lento),
         .dbg_pc(pc_s), .dbg_pc_ir(pci_s), .dbg_ir(), .dbg_state(),
         .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_s), .halt(h_s));
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_s), .fault_code(), .halt(h_s));
 
     // ---- fallas ----
     wire [31:0] rg_f1, rg_f2, rg_f3, rg_f4, rg_f5; wire h_f1, h_f2, h_f3, h_f4, h_f5;
     wire [3:0]  st_f1;
+    wire [2:0]  fc_f1, fc_f2, fc_f3, fc_f4, fc_f5, fc_f6;
+    wire [31:0] rg_f6; wire h_f6;
     MIPS_Top #(.INIT_FILE("f1.hex")) u_f1 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(st_f1), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f1), .halt(h_f1));   // lw fuera de rango
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f1), .fault_code(fc_f1), .halt(h_f1));   // lw fuera de rango
     MIPS_Top #(.INIT_FILE("f2.hex")) u_f2 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f2), .halt(h_f2));   // lw no alineado
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f2), .fault_code(fc_f2), .halt(h_f2));   // lw no alineado
     MIPS_Top #(.INIT_FILE("f3.hex")) u_f3 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f3), .halt(h_f3));   // opcode desconocido
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f3), .fault_code(fc_f3), .halt(h_f3));   // opcode desconocido
     MIPS_Top #(.INIT_FILE("f4.hex")) u_f4 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f4), .halt(h_f4));   // sw fuera de rango
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f4), .fault_code(fc_f4), .halt(h_f4));   // sw fuera de rango
     MIPS_Top #(.INIT_FILE("f5.hex"), .ROM_BYTES(8)) u_f5 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f5), .halt(h_f5));   // PC sale de la ROM
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f5), .fault_code(fc_f5), .halt(h_f5));   // PC sale de la ROM
+
+    MIPS_Top #(.INIT_FILE("f6.hex")) u_f6 (.clk(clk), .rst(rst), .en(en_rapido),
+        .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f6), .fault_code(fc_f6), .halt(h_f6));   // funct ilegal (memoria vacia)
 
     integer errores = 0;
     integer k;
@@ -85,6 +92,7 @@ module tb_MIPS_Top;
         repeat (3100) @(negedge clk);
 
         check({31'd0, h_m}, 32'd0, "programa principal no se detiene");
+        check({29'd0, fc_m}, 32'd0, "programa principal sin codigo de falla");
         check({31'd0, h_s}, 32'd0, "programa lento no se detiene");
         check(pci_m, 32'h70, "instruccion actual = salto final");
         check(pci_s, 32'h70, "instruccion actual lenta = salto final");
@@ -131,6 +139,13 @@ module tb_MIPS_Top;
         sel = 5'd11; #1;
         check(rg_f5, 32'd8, "f5 ejecuto la segunda instruccion");
         check({28'd0, st_f1}, 32'd15, "estado HALT = 15");
+        check({29'd0, fc_f5}, 32'd1, "codigo 1: PC invalido");
+        check({29'd0, fc_f3}, 32'd2, "codigo 2: opcode ilegal");
+        check({29'd0, fc_f6}, 32'd3, "codigo 3: funct ilegal");
+        check({31'd0, h_f6}, 32'd1, "funct ilegal detiene");
+        check({29'd0, fc_f1}, 32'd4, "codigo 4: lw invalido");
+        check({29'd0, fc_f2}, 32'd4, "codigo 4: lw no alineado");
+        check({29'd0, fc_f4}, 32'd4, "codigo 4: sw invalido");
 
         // El reset saca de HALT y limpia registros
         @(negedge clk) rst = 1'b1;

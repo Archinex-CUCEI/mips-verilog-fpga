@@ -21,6 +21,7 @@ module MIPS_Top #(
     output [31:0] dbg_mdr,
     input  [4:0]  dbg_reg_addr,  // registro a mostrar
     output [31:0] dbg_reg_data,
+    output [2:0]  fault_code,    // causa del HALT (ver control_fsm)
     output        halt
 );
     // ---------------- Registros de arquitectura e intermedios ----------------
@@ -60,7 +61,7 @@ module MIPS_Top #(
         .ALUSrcA(ALUSrcA), .ALUSrcB(ALUSrcB), .ALUOp(ALUOp), .ExtOp(ExtOp),
         .RegWrite(RegWrite), .RegDst(RegDst), .MemtoReg(MemtoReg),
         .MemRead(MemRead), .MemWrite(MemWrite),
-        .Halt(Halt), .state(state)
+        .Halt(Halt), .state(state), .fault_code(fault_code)
     );
 
     alu_control u_aluctl (

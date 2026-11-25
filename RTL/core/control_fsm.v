@@ -35,7 +35,8 @@ module control_fsm (
     output reg       MemRead,
     output reg       MemWrite,
     output reg       Halt,
-    output reg [3:0] state
+    output reg [3:0] state,
+    output reg [2:0] fault_code     // 0 ninguna | 1 PC invalido | 2 opcode ilegal | 3 funct ilegal | 4 acceso invalido a datos
 );
     localparam OP_R    = 6'h00,
                OP_J    = 6'h02,
@@ -64,8 +65,22 @@ module control_fsm (
 
     // Registro de estado: avanza solo con en
     always @(posedge clk) begin
-        if (rst)      state <= FETCH;
-        else if (en)  state <= next_state;
+        if (rst) begin
+            state      <= FETCH;
+            fault_code <= 3'd0;
+        end else if (en) begin
+            state <= next_state;
+            // Se guarda la causa en el momento en que se entra a HALT
+            if (next_state == HALT && state != HALT) begin
+                case (state)
+                    FETCH:   fault_code <= 3'd1;
+                    DEC:     fault_code <= 3'd2;
+                    EXR:     fault_code <= 3'd3;
+                    LW, SW:  fault_code <= 3'd4;
+                    default: fault_code <= 3'd7;
+                endcase
+            end
+        end
     end
 
     // Siguiente estado

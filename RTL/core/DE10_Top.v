@@ -3,15 +3,17 @@
 // CONTROLES
 //   KEY[0]    Reset (activo en bajo)
 //   KEY[1]    Paso (activo en bajo, con antirrebote)
-//   SW[0]     0 = paso manual | 1 = ejecucion continua a reloj lento
-//   SW[1]     (paso manual) 0 = un paso = una ETAPA/ciclo | 1 = un paso = una INSTRUCCION completa
+//   SW[0]     0 = paso manual | 1 = ejecucion continua
+//   SW[1]     (paso manual) 0 = un paso = una ETAPA (estado) | 1 = un paso = una INSTRUCCION completa
 //   SW[3:2]   (continuo) velocidad: 00 = 1 Hz | 01 = 4 Hz | 10 = 16 Hz | 11 = 50 MHz
 //   SW[9:8]   dato en HEX3..HEX0: 00 = PC[15:0] | 01 = IR[31:16] | 10 = IR[15:0] | 11 = ALUOut[15:0]
 //
 // DISPLAYS
 //   HEX3..HEX0  dato elegido con SW[9:8] (por defecto PC en hexadecimal)
-//   HEX4        estado de la FSM: 0=F0 1=F1 2=F2 3=F3 4=DEC 5=EX_R 6=WB_R F=HALT
-//   HEX5        codigo de falla: 0 sin falla | 1 PC invalido | 2 opcode ilegal | 3 funct ilegal
+//   HEX4        estado de la FSM: 0=FETCH 1=DEC 2=EXR 3=WBR 4=EXI 5=WBI 6=ADDR
+//               7=LW 8=WBLW 9=SW A=BR B=J F=HALT
+//   HEX5        codigo de falla: 0 sin falla | 1 PC invalido | 2 opcode ilegal
+//               | 3 funct ilegal | 4 acceso invalido a datos
 //               (el punto decimal de HEX5 se enciende en HALT)
 //
 // LEDR
@@ -19,11 +21,12 @@
 //   LEDR[4]     ejecutando una instruccion completa (paso por instruccion en curso)
 //   LEDR[5]     destello cada vez que se habilita un ciclo
 //   LEDR[6]     modo continuo
-//   LEDR[8:7]   codigo de falla
+//   LEDR[8:7]   codigo de falla (2 bits bajos; el codigo completo esta en HEX5)
 //   LEDR[9]     HALT (falla o fin del programa)
 module DE10_Top #(
-    parameter ROM_BYTES = 64,
-    parameter INIT_FILE = "prog_R.hex"     // copiar SRC/prog_R.hex a la carpeta del proyecto Quartus
+    parameter ROM_BYTES = 4096,
+    parameter INIT_FILE = "programa.hex",    // copiar SRC/hex/programa.hex a la carpeta del proyecto Quartus
+    parameter DEB_MAX   = 1_000_000          // antirrebote: 20 ms a 50 MHz (se reduce solo en simulacion)
 )(
     input         MAX10_CLK1_50,
     input  [1:0]  KEY,
@@ -50,26 +53,28 @@ module DE10_Top #(
     wire [1:0] dsel  = SW[9:8];
 
     wire press;
-    debounce_pulse u_deb (.clk(clk), .rst(rst), .btn_n(KEY[1]), .pulse(press));
+    debounce_pulse #(.CNT_MAX(DEB_MAX)) u_deb (.clk(clk), .rst(rst), .btn_n(KEY[1]), .pulse(press));
 
     wire tick;
     tick_gen u_tick (.clk(clk), .rst(rst), .sel(speed), .tick(tick));
 
     // ---------------- Habilitacion de avance ----------------
-    wire [31:0] dbg_pc, dbg_pc_ir, dbg_ir, dbg_A, dbg_B, dbg_aluout;
+    wire [31:0] dbg_pc, dbg_pc_ir, dbg_ir, dbg_A, dbg_B, dbg_aluout, dbg_mdr;
     wire [3:0]  state;
     wire        halt;
-    wire [1:0]  fault_code;
+    wire [2:0]  fault_code;
 
-    reg  stepping;                                   // paso por instruccion en curso
+    // Paso por instruccion: avanza estados hasta volver a FETCH (estado 0)
+    reg  stepping;
     wire do_stage      = ~sw_run & ~sw_inst & press;
     wire do_inst_start = ~sw_run &  sw_inst & press;
-    wire en = sw_run ? tick : (do_stage | do_inst_start | stepping);
+    wire en = sw_run ? tick
+                     : (do_stage | do_inst_start | (stepping & (state != 4'd0) & ~halt));
 
     always @(posedge clk) begin
-        if (rst || sw_run) stepping <= 1'b0;
-        else if (do_inst_start && !halt && state != 4'd6) stepping <= 1'b1;
-        else if (stepping && (state == 4'd6 || halt))     stepping <= 1'b0; // WB_R es la ultima etapa
+        if (rst || sw_run)                          stepping <= 1'b0;
+        else if (do_inst_start && !halt)            stepping <= 1'b1;
+        else if (stepping && (state == 4'd0 || halt)) stepping <= 1'b0;
     end
 
     // ---------------- Procesador ----------------
@@ -77,7 +82,9 @@ module DE10_Top #(
         .clk(clk), .rst(rst), .en(en),
         .dbg_pc(dbg_pc), .dbg_pc_ir(dbg_pc_ir), .dbg_ir(dbg_ir),
         .dbg_state(state), .dbg_A(dbg_A), .dbg_B(dbg_B), .dbg_aluout(dbg_aluout),
-        .halt(halt), .fault_code(fault_code)
+        .dbg_mdr(dbg_mdr),
+        .dbg_reg_addr(5'd0), .dbg_reg_data(),
+        .fault_code(fault_code), .halt(halt)
     );
 
     // ---------------- Displays ----------------
@@ -97,7 +104,7 @@ module DE10_Top #(
     hex7seg d2 (.d(disp16[11:8]),  .seg(s2));
     hex7seg d3 (.d(disp16[15:12]), .seg(s3));
     hex7seg d4 (.d(state),         .seg(s4));
-    hex7seg d5 (.d({2'b00, fault_code}), .seg(s5));
+    hex7seg d5 (.d({1'b0, fault_code}), .seg(s5));
 
     assign HEX0 = {1'b1, s0};
     assign HEX1 = {1'b1, s1};
@@ -118,6 +125,6 @@ module DE10_Top #(
     assign LEDR[4]   = stepping;
     assign LEDR[5]   = (stretch != 22'd0);
     assign LEDR[6]   = sw_run;
-    assign LEDR[8:7] = fault_code;
+    assign LEDR[8:7] = fault_code[1:0];
     assign LEDR[9]   = halt;
 endmodule

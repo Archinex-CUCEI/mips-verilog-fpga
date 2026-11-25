@@ -43,7 +43,7 @@ module debounce_pulse #(
 
     always @(posedge clk) begin
         if (rst) begin
-            sync     <= 2'b00;
+            sync     <= 2'b11;
             stable   <= 1'b0;
             stable_d <= 1'b0;
             cnt      <= 21'd0;
