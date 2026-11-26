@@ -1,5 +1,9 @@
 // MIPS_Top.v  -  MIPS multiciclo de 32 bits (12 instrucciones)
 // Todo corre con el reloj de 50 MHz; "en" avanza un estado de la FSM.
+// Mapa de direcciones de datos:
+//   0x0000 .. 0x0FFF : RAM de datos (4 KiB)
+//   0x1000 .. 0x1FFF : Framebuffer VGA 32x32 (addr = 0x1000 + 128*y + 4*x)
+//   0x4000 .. 0x4FFF : Espacio reservado E/S de la tarjeta (HEX, LEDR, SW, KEY, CUADROS)
 module MIPS_Top #(
     parameter ROM_BYTES = 4096,
     parameter INIT_FILE = "programa.hex",
@@ -9,6 +13,11 @@ module MIPS_Top #(
     input         clk,
     input         rst,           // reset sincrono, activo en alto
     input         en,            // habilitador global (un estado por pulso)
+
+    // Bus de escritura hacia el framebuffer VGA (0x1000..0x1FFF)
+    output        fb_we,
+    output [9:0]  fb_addr,
+    output [11:0] fb_wdata,
 
     // Observacion (LED, displays, Signal Tap, testbench)
     output [31:0] dbg_pc,
@@ -111,13 +120,27 @@ module MIPS_Top #(
 
     alu u_alu (.a(alu_a), .b(alu_b), .op(ALUControl), .y(alu_result), .zero(zero));
 
-    // ---------------- Memoria de datos ----------------
+    // ---------------- Decodificacion de direcciones y memoria de datos ----------------
+    wire aligned = (ALUOut[1:0] == 2'b00);
+    wire sel_ram = aligned && (ALUOut < RAM_BYTES);                                  // 0x0000..0x0FFF
+    wire sel_fb  = aligned && (ALUOut >= 32'h0000_1000) && (ALUOut < 32'h0000_2000); // 0x1000..0x1FFF
+    wire sel_io  = aligned && (ALUOut >= 32'h0000_4000) && (ALUOut < 32'h0000_5000); // 0x4000..0x4FFF
+
+    wire dmem_falla;
+
     memoria_datos #(.RAM_BYTES(RAM_BYTES), .INIT_FILE(DATA_FILE)) u_dmem (
         .clk(clk), .en(en),
         .addr(ALUOut), .wdata(B),
-        .re(MemRead), .we(MemWrite),
-        .mdr(MDR), .falla(mem_falla)
+        .re(MemRead && sel_ram), .we(MemWrite && sel_ram),
+        .mdr(MDR), .falla(dmem_falla)
     );
+
+    assign mem_falla = (MemRead || MemWrite) && !(sel_ram || sel_fb || sel_io);
+
+    // Senales de escritura hacia el framebuffer VGA
+    assign fb_we    = en && MemWrite && sel_fb;
+    assign fb_addr  = ALUOut[11:2];
+    assign fb_wdata = B[11:0];
 
     // ---------------- Siguiente PC ----------------
     reg [31:0] pc_next;
