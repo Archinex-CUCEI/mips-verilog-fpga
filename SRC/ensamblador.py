@@ -1,326 +1,326 @@
 #!/usr/bin/env python3
-"""Ensamblador MIPS (conjunto minimo de 12 instrucciones + bne) para el proyecto."""
+"""
+Ensamblador del MIPS del proyecto (12 instrucciones).
 
+Uso:
+    python ensamblador.py programa.asm -o programa.hex -l programa.lst
+
+Instrucciones:
+    add sub and or slt            tipo R   (rd, rs, rt)
+    addi ori                      tipo I   (rt, rs, inmediato)
+    lw sw                         tipo I   (rt, desplazamiento(rs))
+    beq bne                       tipo I   (rs, rt, etiqueta)
+    j                             tipo J   (etiqueta)
+Seudoinstrucciones (una sola instruccion real cada una):
+    nop                -> add $zero, $zero, $zero
+    move rd, rs        -> add rd, rs, $zero
+    li rt, valor       -> addi rt, $zero, valor   (o ori si valor es 32768..65535)
+Directivas:
+    .equ NOMBRE, valor     constante con nombre (tambien .eqv NOMBRE valor, como MARS)
+    .text, .globl          se ignoran (compatibilidad con MARS)
+Sinonimos de MARS: addu = add, subu = sub, addiu = addi (misma codificacion).
+    .word valor            palabra de 32 bits literal
+Registros: $0..$31 o alias ($zero, $at, $v0-$v1, $a0-$a3, $t0-$t9, $s0-$s7,
+           $k0-$k1, $gp, $sp, $fp, $ra), con o sin "$".
+Comentarios: desde "#" o "//" hasta el final de la linea.
+Numeros: decimal, 0x hexadecimal, 0b binario, con signo "-" opcional.
+
+Salida: imagen de memoria con UN BYTE por linea (2 digitos hexadecimales,
+big-endian), lista para $readmemh; y un listado con direccion, palabra y fuente.
+"""
 import argparse
 import re
 import sys
-from pathlib import Path
 
-R_FUNCT = {
-    "add": 0x21,
-    "addu": 0x21,
-    "sub": 0x23,
-    "subu": 0x23,
-    "and": 0x24,
-    "or": 0x25,
-    "slt": 0x2A,
-}
+ALIAS = {'zero': 0, 'at': 1, 'v0': 2, 'v1': 3, 'a0': 4, 'a1': 5, 'a2': 6, 'a3': 7,
+         'k0': 26, 'k1': 27, 'gp': 28, 'sp': 29, 'fp': 30, 'ra': 31}
+for _i in range(8):
+    ALIAS['t%d' % _i] = 8 + _i
+    ALIAS['s%d' % _i] = 16 + _i
+ALIAS['t8'] = 24
+ALIAS['t9'] = 25
 
-I_OP = {
-    "addi": 0x09,
-    "addiu": 0x09,
-    "ori": 0x0D,
-    "lw": 0x23,
-    "sw": 0x2B,
-    "beq": 0x04,
-    "bne": 0x05,
-}
-
-J_OP = 0x02
-
-REG_ALIASES = {
-    "zero": 0, "at": 1,
-    "v0": 2, "v1": 3,
-    "a0": 4, "a1": 5, "a2": 6, "a3": 7,
-    "t0": 8, "t1": 9, "t2": 10, "t3": 11, "t4": 12, "t5": 13, "t6": 14, "t7": 15,
-    "s0": 16, "s1": 17, "s2": 18, "s3": 19, "s4": 20, "s5": 21, "s6": 22, "s7": 23,
-    "t8": 24, "t9": 25,
-    "k0": 26, "k1": 27,
-    "gp": 28, "sp": 29, "fp": 30, "s8": 30, "ra": 31,
-}
+FUNCT = {'add': 0x21, 'sub': 0x23, 'and': 0x24, 'or': 0x25, 'slt': 0x2A}
+OPCODE = {'addi': 0x09, 'ori': 0x0D, 'lw': 0x23, 'sw': 0x2B,
+          'beq': 0x04, 'bne': 0x05, 'j': 0x02}
+SEUDO = {'nop', 'move', 'li'}
+# Nombres de MARS con la misma codificacion que las del proyecto (sin trampa: addu = add, etc.)
+SINONIMOS = {'addu': 'add', 'subu': 'sub', 'addiu': 'addi', '.eqv': '.equ'}
+IGNORAR = {'.text', '.globl', '.global'}
+NOMBRE_VALIDO = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 
-class EnsambleError(Exception):
-    def __init__(self, linea: int, texto: str, mensaje: str):
-        super().__init__(f"Línea {linea}: {mensaje} -> '{texto}'")
-        self.linea = linea
-        self.texto = texto
-        self.mensaje = mensaje
+class ErrorEnsamblador(Exception):
+    pass
 
 
-def parse_reg(tok: str, line_no: int, raw: str) -> int:
-    s = tok.strip()
-    if not s.startswith("$"):
-        raise EnsambleError(line_no, raw, f"Registro inválido '{tok}' (falta '$')")
-    name = s[1:]
-    if name in REG_ALIASES:
-        return REG_ALIASES[name]
-    if re.fullmatch(r"\d+", name):
-        val = int(name, 10)
-        if 0 <= val <= 31:
-            return val
-    raise EnsambleError(line_no, raw, f"Registro desconocido o fuera de rango: '{tok}'")
+def quitar_comentario(linea):
+    for marca in ('#', '//'):
+        i = linea.find(marca)
+        if i >= 0:
+            linea = linea[:i]
+    return linea.strip()
 
 
-def parse_imm(tok: str, line_no: int, raw: str) -> int:
-    s = tok.strip()
-    try:
-        return int(s, 0)
-    except ValueError as exc:
-        raise EnsambleError(line_no, raw, f"Inmediato inválido: '{tok}'") from exc
-
-
-def check_signed_16(val: int, line_no: int, raw: str, ctx: str = "inmediato") -> int:
-    if not (-32768 <= val <= 32767):
-        raise EnsambleError(line_no, raw, f"{ctx} fuera de rango con signo (-32768..32767): {val}")
-    return val & 0xFFFF
-
-
-def check_unsigned_16(val: int, line_no: int, raw: str, ctx: str = "inmediato") -> int:
-    if not (0 <= val <= 65535):
-        raise EnsambleError(line_no, raw, f"{ctx} fuera de rango sin signo (0..65535): {val}")
-    return val & 0xFFFF
-
-
-def expand_macros_and_eqv(lines: list[str]) -> list[tuple[int, str]]:
-    eqv: dict[str, str] = {}
-    macros: dict[str, tuple[list[str], list[str]]] = {}
-    out: list[tuple[int, str]] = []
-
-    i = 0
-    while i < len(lines):
-        line_no = i + 1
-        raw = lines[i].rstrip("\r\n")
-        code = raw.split("#", 1)[0].strip()
-        i += 1
-
-        if not code:
-            continue
-        if code.startswith(".eqv"):
-            parts = code.split(None, 2)
-            if len(parts) < 3:
-                raise EnsambleError(line_no, raw, "Sintaxis inválida en .eqv")
-            eqv[parts[1]] = parts[2].strip()
-            continue
-        if code.startswith(".macro"):
-            m = re.match(r"^\.macro\s+(\w+)\(([^)]*)\)$", code)
-            if not m:
-                raise EnsambleError(line_no, raw, "Sintaxis inválida en .macro")
-            mname = m.group(1)
-            params = [p.strip() for p in m.group(2).split(",") if p.strip()]
-            body: list[str] = []
-            while i < len(lines):
-                bline_no = i + 1
-                braw = lines[i].rstrip("\r\n")
-                bcode = braw.split("#", 1)[0].strip()
-                i += 1
-                if bcode.startswith(".end_macro"):
-                    break
-                if bcode:
-                    body.append(bcode)
-            else:
-                raise EnsambleError(line_no, raw, f".macro '{mname}' sin .end_macro")
-            macros[mname] = (params, body)
-            continue
-        if code.startswith("."):
-            continue
-
-        out.append((line_no, code))
-
-    expanded: list[tuple[int, str]] = []
-
-    def emit(line_no: int, stmt: str) -> None:
-        s = stmt.strip()
-        for k, v in eqv.items():
-            s = re.sub(rf"\b{re.escape(k)}\b", v, s)
-        m = re.match(r"^(\w+)\(([^)]*)\)$", s)
-        if m and m.group(1) in macros:
-            params, body = macros[m.group(1)]
-            args = [a.strip() for a in m.group(2).split(",")] if m.group(2).strip() else []
-            if len(args) != len(params):
-                raise EnsambleError(
-                    line_no, s, f"Macro '{m.group(1)}' espera {len(params)} args y recibió {len(args)}"
-                )
-            for b in body:
-                b_sub = b
-                for p, a in zip(params, args):
-                    b_sub = re.sub(rf"{re.escape(p)}\b", a, b_sub)
-                emit(line_no, b_sub)
-            return
-        expanded.append((line_no, s))
-
-    for ln, st in out:
-        emit(ln, st)
-    return expanded
-
-
-def encode_instruction(line_no: int, raw: str, pc: int, labels: dict[str, int]) -> int:
-    parts = raw.strip().split(None, 1)
-    mnem = parts[0]
-    rest = parts[1].strip() if len(parts) > 1 else ""
-    ops = [o.strip() for o in rest.split(",")] if rest else []
-
-    if mnem in R_FUNCT:
-        if len(ops) != 3:
-            raise EnsambleError(line_no, raw, f"'{mnem}' requiere 3 operandos (rd, rs, rt)")
-        rd = parse_reg(ops[0], line_no, raw)
-        rs = parse_reg(ops[1], line_no, raw)
-        rt = parse_reg(ops[2], line_no, raw)
-        funct = R_FUNCT[mnem]
-        return (0x00 << 26) | (rs << 21) | (rt << 16) | (rd << 11) | (0 << 6) | funct
-
-    if mnem in ("addi", "addiu", "ori"):
-        if len(ops) != 3:
-            raise EnsambleError(line_no, raw, f"'{mnem}' requiere 3 operandos (rt, rs, imm)")
-        rt = parse_reg(ops[0], line_no, raw)
-        rs = parse_reg(ops[1], line_no, raw)
-        imm_val = parse_imm(ops[2], line_no, raw)
-        imm16 = (
-            check_unsigned_16(imm_val, line_no, raw, "Inmediato ori")
-            if mnem == "ori"
-            else check_signed_16(imm_val, line_no, raw, "Inmediato addi/addiu")
-        )
-        return (I_OP[mnem] << 26) | (rs << 21) | (rt << 16) | imm16
-
-    if mnem in ("lw", "sw"):
-        if len(ops) != 2:
-            raise EnsambleError(line_no, raw, f"'{mnem}' requiere 2 operandos (rt, disp($rs))")
-        rt = parse_reg(ops[0], line_no, raw)
-        m = re.match(r"^([+-]?(?:0x[0-9a-fA-F]+|\d+))\(\s*(\$[^)]+)\s*\)$", ops[1])
-        if not m:
-            raise EnsambleError(line_no, raw, f"Formato de memoria inválido en '{ops[1]}'")
-        disp = parse_imm(m.group(1), line_no, raw)
-        rs = parse_reg(m.group(2), line_no, raw)
-        disp16 = check_signed_16(disp, line_no, raw, "Desplazamiento")
-        return (I_OP[mnem] << 26) | (rs << 21) | (rt << 16) | disp16
-
-    if mnem in ("beq", "bne"):
-        if len(ops) != 3:
-            raise EnsambleError(line_no, raw, f"'{mnem}' requiere 3 operandos (rs, rt, etiqueta)")
-        rs = parse_reg(ops[0], line_no, raw)
-        rt = parse_reg(ops[1], line_no, raw)
-        target_tok = ops[2]
-        if target_tok in labels:
-            target_pc = labels[target_tok]
+def separar_operandos(texto):
+    """Separa por comas sin romper los parentesis de desplazamiento(base)."""
+    if not texto.strip():
+        return []
+    partes, nivel, actual = [], 0, ''
+    for c in texto:
+        if c == '(':
+            nivel += 1
+        elif c == ')':
+            nivel -= 1
+        if c == ',' and nivel == 0:
+            partes.append(actual.strip())
+            actual = ''
         else:
-            target_pc = parse_imm(target_tok, line_no, raw)
-        if target_pc % 4 != 0:
-            raise EnsambleError(line_no, raw, f"Destino de salto no alineado a 4 bytes: 0x{target_pc:08X}")
-        offset_words = (target_pc - (pc + 4)) // 4
-        off16 = check_signed_16(offset_words, line_no, raw, "Desplazamiento de rama (en palabras)")
-        return (I_OP[mnem] << 26) | (rs << 21) | (rt << 16) | off16
-
-    if mnem == "j":
-        if len(ops) != 1:
-            raise EnsambleError(line_no, raw, "'j' requiere 1 operando (etiqueta o dirección)")
-        target_tok = ops[0]
-        if target_tok in labels:
-            target_pc = labels[target_tok]
-        else:
-            target_pc = parse_imm(target_tok, line_no, raw)
-        if target_pc % 4 != 0:
-            raise EnsambleError(line_no, raw, f"Destino de 'j' no alineado a 4 bytes: 0x{target_pc:08X}")
-        pc_plus_4 = pc + 4
-        if (target_pc & 0xF0000000) != (pc_plus_4 & 0xF0000000):
-            raise EnsambleError(
-                line_no,
-                raw,
-                f"Destino 0x{target_pc:08X} fuera de la región de 256 MiB de PC+4 (0x{pc_plus_4:08X})",
-            )
-        idx26 = (target_pc >> 2) & 0x03FFFFFF
-        return (J_OP << 26) | idx26
-
-    raise EnsambleError(line_no, raw, f"Mnemónico inválido o no soportado: '{mnem}'")
+            actual += c
+    partes.append(actual.strip())
+    return partes
 
 
-def assemble_lines(raw_lines: list[str]) -> tuple[list[tuple[int, int, str, int]], bytearray]:
-    statements = expand_macros_and_eqv(raw_lines)
-    labels: dict[str, int] = {}
-    insts: list[tuple[int, int, str]] = []
+def numero(texto):
+    t = texto.strip()
+    neg = t.startswith('-')
+    if neg:
+        t = t[1:].strip()
+    if re.fullmatch(r'0[xX][0-9a-fA-F]+', t):
+        v = int(t, 16)
+    elif re.fullmatch(r'0[bB][01]+', t):
+        v = int(t, 2)
+    elif re.fullmatch(r'[0-9]+', t):
+        v = int(t, 10)
+    else:
+        raise ValueError
+    return -v if neg else v
 
-    pc = 0
-    for line_no, stmt in statements:
-        cur = stmt
+
+def ensamblar(texto, nombre='programa.asm', mem_bytes=4096):
+    """Devuelve (palabras, listado, errores). errores = [(linea, mensaje, fuente)]."""
+    errores = []
+    simbolos = {}          # etiquetas y .equ
+    etiquetas = {}
+    instrucciones = []     # (direccion, num_linea, fuente, mnemonico, operandos)
+    lineas = texto.splitlines()
+
+    def err(n, msg):
+        errores.append((n, msg, lineas[n - 1].strip()))
+
+    # ---------------- Pasada 1: etiquetas, constantes y direcciones ----------------
+    direccion = 0
+    for n, cruda in enumerate(lineas, 1):
+        linea = quitar_comentario(cruda)
+        if not linea:
+            continue
         while True:
-            m = re.match(r"^([A-Za-z_]\w*):(.*)$", cur)
+            m = re.match(r'^([^\s:]+)\s*:\s*(.*)$', linea)
             if not m:
                 break
-            label_name = m.group(1)
-            if label_name in labels:
-                raise EnsambleError(line_no, stmt, f"Etiqueta duplicada: '{label_name}'")
-            labels[label_name] = pc
-            cur = m.group(2).strip()
-            if not cur:
-                break
-        if cur:
-            insts.append((line_no, pc, cur))
-            pc += 4
+            etq, linea = m.group(1), m.group(2)
+            if not NOMBRE_VALIDO.match(etq):
+                err(n, "nombre de etiqueta invalido: '%s'" % etq)
+            elif etq in simbolos:
+                err(n, "etiqueta o constante repetida: '%s'" % etq)
+            else:
+                simbolos[etq] = direccion
+                etiquetas[etq] = direccion
+        if not linea:
+            continue
+        partes = linea.split(None, 1)
+        mnem = partes[0].lower()
+        ops = separar_operandos(partes[1]) if len(partes) > 1 else []
+        if mnem in IGNORAR:
+            continue
+        if mnem == '.eqv' and len(ops) == 1 and len(ops[0].split()) == 2:
+            ops = ops[0].split()          # .eqv NOMBRE valor  (sin coma, como en MARS)
+        mnem = SINONIMOS.get(mnem, mnem)
+        if mnem == '.equ':
+            if len(ops) != 2:
+                err(n, ".equ necesita NOMBRE, valor")
+                continue
+            nom = ops[0]
+            if not NOMBRE_VALIDO.match(nom):
+                err(n, "nombre de constante invalido: '%s'" % nom)
+                continue
+            if nom in simbolos:
+                err(n, "etiqueta o constante repetida: '%s'" % nom)
+                continue
+            try:
+                simbolos[nom] = numero(ops[1]) if not NOMBRE_VALIDO.match(ops[1]) else simbolos[ops[1]]
+            except (ValueError, KeyError):
+                err(n, "valor invalido para .equ: '%s'" % ops[1])
+            continue
+        if mnem == '.word' or mnem in FUNCT or mnem in OPCODE or mnem in SEUDO:
+            instrucciones.append((direccion, n, linea, mnem, ops))
+            direccion += 4
+        else:
+            err(n, "instruccion desconocida: '%s'" % partes[0])
 
-    listing: list[tuple[int, int, str, int]] = []
-    mem_bytes = bytearray()
+    if direccion > mem_bytes:
+        errores.append((0, "el programa mide %d bytes y la memoria de instrucciones tiene %d"
+                        % (direccion, mem_bytes), ''))
 
-    for line_no, inst_pc, cur in insts:
-        word = encode_instruction(line_no, cur, inst_pc, labels) & 0xFFFFFFFF
-        listing.append((line_no, inst_pc, cur, word))
-        # Big-endian: byte 0 es bits [31:24], byte 3 es bits [7:0]
-        mem_bytes.extend(word.to_bytes(4, byteorder="big", signed=False))
+    # ---------------- Pasada 2: codificacion ----------------
+    def registro(tok, n):
+        t = tok.strip()
+        if t.startswith('$'):
+            t = t[1:]
+        if re.fullmatch(r'[0-9]+', t):
+            v = int(t)
+            if 0 <= v <= 31:
+                return v
+        elif t.lower() in ALIAS:
+            return ALIAS[t.lower()]
+        raise ErrorEnsamblador("registro invalido: '%s'" % tok)
 
-    return listing, mem_bytes
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Ensamblador MIPS del proyecto")
-    parser.add_argument("input_asm", nargs="?", default="SRC/arkanoid_fpga.asm", help="Archivo .asm")
-    parser.add_argument("-o", "--hex-out", default="SRC/hex/programa.hex", help="Salida .hex (1 byte/línea)")
-    parser.add_argument("-l", "--lst-out", default="SRC/hex/programa.lst", help="Salida de listado")
-    parser.add_argument("--demo-error", action="store_true", help="Ejecuta un ejemplo de error de línea")
-    args = parser.parse_args()
-
-    if args.demo_error:
-        sample_bad = [
-            "ori $t0, $zero, 5",
-            "addi $t1, $t0, 40000",   # fuera de rango (-32768..32767)
-            "j etiqueta_inexistente",
-        ]
+    def valor(tok, n):
+        t = tok.strip()
         try:
-            assemble_lines(sample_bad)
-        except EnsambleError as err:
-            print(f"ERROR DETECTADO -> {err}")
-            return 1
+            return numero(t)
+        except ValueError:
+            pass
+        if t in simbolos:
+            return simbolos[t]
+        if t.startswith('-') and t[1:] in simbolos:
+            return -simbolos[t[1:]]
+        raise ErrorEnsamblador("valor o simbolo no definido: '%s'" % tok)
 
-    asm_path = Path(args.input_asm)
-    if not asm_path.exists():
-        print(f"ERROR: No se encontró el archivo {asm_path}", file=sys.stderr)
+    def entero(tok, n, minimo, maximo, que):
+        v = valor(tok, n)
+        if not (minimo <= v <= maximo):
+            raise ErrorEnsamblador("%s fuera de rango (%d): permitido %d a %d" % (que, v, minimo, maximo))
+        return v
+
+    def exigir(ops, cuantos, mnem, forma):
+        if len(ops) != cuantos:
+            raise ErrorEnsamblador("'%s' espera %d operandos (%s), recibio %d"
+                                   % (mnem, cuantos, forma, len(ops)))
+
+    palabras, listado = [], []
+    for direccion, n, fuente, mnem, ops in instrucciones:
+        try:
+            if mnem == '.word':
+                exigir(ops, 1, mnem, 'valor')
+                w = entero(ops[0], n, -2**31, 2**32 - 1, 'valor') & 0xFFFFFFFF
+            elif mnem in FUNCT:
+                exigir(ops, 3, mnem, 'rd, rs, rt')
+                rd, rs, rt = (registro(o, n) for o in ops)
+                w = (rs << 21) | (rt << 16) | (rd << 11) | FUNCT[mnem]
+            elif mnem == 'nop':
+                exigir(ops, 0, mnem, '')
+                w = FUNCT['add']
+            elif mnem == 'move':
+                exigir(ops, 2, mnem, 'rd, rs')
+                rd, rs = registro(ops[0], n), registro(ops[1], n)
+                w = (rs << 21) | (rd << 11) | FUNCT['add']
+            elif mnem == 'li':
+                exigir(ops, 2, mnem, 'rt, valor')
+                rt = registro(ops[0], n)
+                v = entero(ops[1], n, -32768, 65535, 'valor de li (sin lui, maximo 16 bits)')
+                if v < 0x8000 and v >= -32768:
+                    w = (OPCODE['addi'] << 26) | (rt << 16) | (v & 0xFFFF)
+                else:
+                    w = (OPCODE['ori'] << 26) | (rt << 16) | (v & 0xFFFF)
+            elif mnem in ('addi', 'ori'):
+                exigir(ops, 3, mnem, 'rt, rs, inmediato')
+                rt, rs = registro(ops[0], n), registro(ops[1], n)
+                if mnem == 'addi':
+                    v = entero(ops[2], n, -32768, 32767, 'inmediato de addi')
+                else:
+                    v = entero(ops[2], n, 0, 65535, 'inmediato de ori')
+                w = (OPCODE[mnem] << 26) | (rs << 21) | (rt << 16) | (v & 0xFFFF)
+            elif mnem in ('lw', 'sw'):
+                exigir(ops, 2, mnem, 'rt, desplazamiento(rs)')
+                rt = registro(ops[0], n)
+                m = re.fullmatch(r'(.*)\(\s*([^)]+)\s*\)', ops[1])
+                if not m:
+                    raise ErrorEnsamblador("direccion invalida '%s': use desplazamiento($registro)" % ops[1])
+                desp = m.group(1).strip() or '0'
+                rs = registro(m.group(2), n)
+                v = entero(desp, n, -32768, 32767, 'desplazamiento')
+                w = (OPCODE[mnem] << 26) | (rs << 21) | (rt << 16) | (v & 0xFFFF)
+            elif mnem in ('beq', 'bne'):
+                exigir(ops, 3, mnem, 'rs, rt, etiqueta')
+                rs, rt = registro(ops[0], n), registro(ops[1], n)
+                if ops[2] not in etiquetas:
+                    raise ErrorEnsamblador("etiqueta no definida: '%s'" % ops[2])
+                off = (etiquetas[ops[2]] - (direccion + 4)) // 4
+                if not (-32768 <= off <= 32767):
+                    raise ErrorEnsamblador("salto fuera de alcance (%d instrucciones)" % off)
+                w = (OPCODE[mnem] << 26) | (rs << 21) | (rt << 16) | (off & 0xFFFF)
+            elif mnem == 'j':
+                exigir(ops, 1, mnem, 'etiqueta')
+                if ops[0] not in etiquetas:
+                    raise ErrorEnsamblador("etiqueta no definida: '%s'" % ops[0])
+                destino = etiquetas[ops[0]]
+                if destino >= mem_bytes:
+                    raise ErrorEnsamblador("la etiqueta '%s' (0x%X) cae fuera de la memoria de instrucciones"
+                                           % (ops[0], destino))
+                w = (OPCODE['j'] << 26) | ((destino >> 2) & 0x3FFFFFF)
+            else:
+                raise ErrorEnsamblador("instruccion no soportada: '%s'" % mnem)
+        except ErrorEnsamblador as e:
+            err(n, str(e))
+            continue
+        palabras.append((direccion, w))
+        listado.append("%04X  %08X  %4d  %s" % (direccion, w, n, fuente))
+
+    return palabras, listado, simbolos, etiquetas, errores
+
+
+def imagen_hex(palabras):
+    """Un byte por linea, big-endian (mem[dir] es el byte mas significativo)."""
+    lineas = []
+    for _, w in sorted(palabras):
+        for sh in (24, 16, 8, 0):
+            lineas.append('%02X' % ((w >> sh) & 0xFF))
+    return '\n'.join(lineas) + '\n'
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Ensamblador del MIPS del proyecto')
+    ap.add_argument('fuente')
+    ap.add_argument('-o', '--salida', help='imagen de memoria (un byte por linea)')
+    ap.add_argument('-l', '--listado', help='listado con direccion, palabra y fuente')
+    ap.add_argument('--mem-bytes', type=int, default=4096, help='tamano de la memoria de instrucciones')
+    a = ap.parse_args(argv)
+
+    try:
+        texto = open(a.fuente, encoding='utf-8').read()
+    except OSError as e:
+        print('no se pudo abrir %s: %s' % (a.fuente, e), file=sys.stderr)
         return 2
 
-    try:
-        raw_lines = asm_path.read_text(encoding="utf-8").splitlines()
-        listing, mem_bytes = assemble_lines(raw_lines)
-    except EnsambleError as err:
-        print(f"ERROR DE ENSAMBLAJE -> {err}", file=sys.stderr)
+    palabras, listado, simbolos, etiquetas, errores = ensamblar(texto, a.fuente, a.mem_bytes)
+
+    if errores:
+        for n, msg, fuente in sorted(errores, key=lambda e: e[0]):
+            ubic = '%s:%d' % (a.fuente, n) if n else a.fuente
+            print('%s: error: %s' % (ubic, msg), file=sys.stderr)
+            if fuente:
+                print('    > %s' % fuente, file=sys.stderr)
+        print('%d error(es); no se genero la imagen.' % len(errores), file=sys.stderr)
         return 1
 
-    lst_lines = ["ADDR       WORD_HEX  WORD_BIN                          LINE  INSTRUCTION"]
-    for line_no, inst_pc, cur, word in listing:
-        lst_lines.append(f"0x{inst_pc:08X}  {word:08X}  {word:032b}  {line_no:4d}  {cur}")
-    lst_text = "\n".join(lst_lines) + "\n"
-
-    hex_text = "\n".join(f"{b:02X}" for b in mem_bytes) + ("\n" if mem_bytes else "")
-
-    if args.lst_out:
-        lst_p = Path(args.lst_out)
-        lst_p.parent.mkdir(parents=True, exist_ok=True)
-        lst_p.write_text(lst_text, encoding="utf-8")
-
-    if args.hex_out:
-        hex_p = Path(args.hex_out)
-        hex_p.parent.mkdir(parents=True, exist_ok=True)
-        hex_p.write_text(hex_text, encoding="utf-8")
-
-    print(f"Ensamblado OK: {len(listing)} instrucciones ({len(mem_bytes)} bytes).")
-    print(f"Listado -> {args.lst_out} | Imagen -> {args.hex_out}")
+    if a.salida:
+        with open(a.salida, 'w') as f:
+            f.write(imagen_hex(palabras))
+    if a.listado:
+        with open(a.listado, 'w', encoding='utf-8') as f:
+            f.write('Dir   Palabra   Linea  Fuente\n')
+            f.write('\n'.join(listado) + '\n\nEtiquetas:\n')
+            for e, d in sorted(etiquetas.items(), key=lambda x: x[1]):
+                f.write('  %-20s 0x%04X\n' % (e, d))
+            constantes = {k: v for k, v in simbolos.items() if k not in etiquetas}
+            if constantes:
+                f.write('\nConstantes (.equ):\n')
+                for k, v in sorted(constantes.items()):
+                    f.write('  %-20s %d (0x%X)\n' % (k, v, v & 0xFFFFFFFF))
+    print('OK: %d instrucciones, %d bytes.' % (len(palabras), 4 * len(palabras)))
     return 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == '__main__':
+    sys.exit(main())

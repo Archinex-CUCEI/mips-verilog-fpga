@@ -10,7 +10,7 @@ module tb_DE10_Top;
 
     DE10_Top #(.ROM_BYTES(4096), .INIT_FILE("prog_main.hex"), .DEB_MAX(4)) dut (
         .MAX10_CLK1_50(clk), .KEY(KEY), .SW(SW), .LEDR(LEDR),
-        .HEX0(HEX0), .HEX1(HEX1), .HEX2(HEX2), .HEX3(HEX3), .HEX4(HEX4), .HEX5(HEX5));
+        .HEX0(HEX0), .HEX1(HEX1), .HEX2(HEX2), .HEX3(HEX3), .HEX4(HEX4), .HEX5(HEX5), .VGA_R(), .VGA_G(), .VGA_B(), .VGA_HS(), .VGA_VS());
 
     integer errores = 0;
 
