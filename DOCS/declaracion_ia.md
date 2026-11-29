@@ -46,7 +46,7 @@ Equipo que entrega: Moisés Sandoval Gallegos y Yamira (yamgtz). Los demás inte
 |---|---|---|
 | `acuerdos.md` y `mapa_memoria.md` | Moisés tomó las decisiones. | Claude redactó los documentos. |
 | Explicaciones de Quartus, ModelSim y diagnóstico en placa | Moisés ejecutó cada paso. | Claude indicó los pasos y ayudó a interpretar errores. |
-| Página web, reporte, README | `Yamira diseñó la página: definió el estilo visual, la organización de las secciones y el contenido. También agregó elementos que faltaban y que estaban en otras versiones.` | `Claude revisó la página y corrigió errores (ortografía, redacción y detalles de contenido). También propuso sugerencias para mejorar el contenido, que el equipo evaluó y decidió si aplicar` |
+| Página web, reporte, README | Yamira diseñó la página: definió el estilo visual, la organización de las secciones y el contenido. También agregó elementos que faltaban y que estaban en otras versiones. | Claude revisó la página y corrigió errores (ortografía, redacción y detalles de contenido). También propuso sugerencias para mejorar el contenido, que el equipo evaluó y decidió si aplicar |
 
 ## Estado real del proyecto (resumen honesto)
 
