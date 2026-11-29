@@ -22,7 +22,15 @@ module MIPS_Top #(
     input  [4:0]  dbg_reg_addr,  // registro a mostrar
     output [31:0] dbg_reg_data,
     output [2:0]  fault_code,    // causa del HALT (ver control_fsm)
-    output        halt
+    output        halt,
+
+    // Perifericos (ver bus_datos.v)
+    input  [9:0]  sw_in,
+    input  [1:0]  key_in,        // 1 = presionado
+    input  [15:0] cuadros_in,
+    output [23:0] hex_reg,
+    input  [9:0]  fb_addr,       // lectura del framebuffer por el VGA
+    output [11:0] fb_data
 );
     // ---------------- Registros de arquitectura e intermedios ----------------
     reg [31:0] PC;
@@ -112,11 +120,13 @@ module MIPS_Top #(
     alu u_alu (.a(alu_a), .b(alu_b), .op(ALUControl), .y(alu_result), .zero(zero));
 
     // ---------------- Memoria de datos ----------------
-    memoria_datos #(.RAM_BYTES(RAM_BYTES), .INIT_FILE(DATA_FILE)) u_dmem (
-        .clk(clk), .en(en),
+    bus_datos #(.RAM_BYTES(RAM_BYTES), .INIT_FILE(DATA_FILE)) u_dmem (
+        .clk(clk), .rst(rst), .en(en),
         .addr(ALUOut), .wdata(B),
         .re(MemRead), .we(MemWrite),
-        .mdr(MDR), .falla(mem_falla)
+        .mdr(MDR), .falla(mem_falla),
+        .sw_in(sw_in), .key_in(key_in), .cuadros_in(cuadros_in), .hex_reg(hex_reg),
+        .fb_addr(fb_addr), .fb_data(fb_data)
     );
 
     // ---------------- Siguiente PC ----------------

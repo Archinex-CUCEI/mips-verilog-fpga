@@ -14,6 +14,9 @@ module tb_MIPS_Top;
     wire en_lento  = (cnt == 2'd0);
 
     reg [4:0] sel = 5'd0;
+    reg [9:0]  sw_tb   = 10'h2A5;
+    reg [1:0]  key_tb  = 2'b01;
+    reg [15:0] cuad_tb = 16'h1234;
 
     // ---- instancia principal: programa completo, en rapido ----
     wire [31:0] pc_m, pci_m, ir_m, rg_m; wire [3:0] st_m; wire h_m;
@@ -22,7 +25,7 @@ module tb_MIPS_Top;
         .clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(pc_m), .dbg_pc_ir(pci_m), .dbg_ir(ir_m), .dbg_state(st_m),
         .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_m), .fault_code(fc_m), .halt(h_m));
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_m), .fault_code(fc_m), .halt(h_m), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());
 
     // ---- mismo programa con en lento ----
     wire [31:0] pc_s, pci_s, rg_s; wire h_s;
@@ -30,7 +33,7 @@ module tb_MIPS_Top;
         .clk(clk), .rst(rst), .en(en_lento),
         .dbg_pc(pc_s), .dbg_pc_ir(pci_s), .dbg_ir(), .dbg_state(),
         .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_s), .fault_code(), .halt(h_s));
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_s), .fault_code(), .halt(h_s), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());
 
     // ---- fallas ----
     wire [31:0] rg_f1, rg_f2, rg_f3, rg_f4, rg_f5; wire h_f1, h_f2, h_f3, h_f4, h_f5;
@@ -39,23 +42,39 @@ module tb_MIPS_Top;
     wire [31:0] rg_f6; wire h_f6;
     MIPS_Top #(.INIT_FILE("f1.hex")) u_f1 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(st_f1), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f1), .fault_code(fc_f1), .halt(h_f1));   // lw fuera de rango
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f1), .fault_code(fc_f1), .halt(h_f1), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // lw fuera de rango
     MIPS_Top #(.INIT_FILE("f2.hex")) u_f2 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f2), .fault_code(fc_f2), .halt(h_f2));   // lw no alineado
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f2), .fault_code(fc_f2), .halt(h_f2), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // lw no alineado
     MIPS_Top #(.INIT_FILE("f3.hex")) u_f3 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f3), .fault_code(fc_f3), .halt(h_f3));   // opcode desconocido
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f3), .fault_code(fc_f3), .halt(h_f3), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // opcode desconocido
     MIPS_Top #(.INIT_FILE("f4.hex")) u_f4 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f4), .fault_code(fc_f4), .halt(h_f4));   // sw fuera de rango
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f4), .fault_code(fc_f4), .halt(h_f4), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // sw fuera de rango
     MIPS_Top #(.INIT_FILE("f5.hex"), .ROM_BYTES(8)) u_f5 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f5), .fault_code(fc_f5), .halt(h_f5));   // PC sale de la ROM
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f5), .fault_code(fc_f5), .halt(h_f5), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // PC sale de la ROM
 
     MIPS_Top #(.INIT_FILE("f6.hex")) u_f6 (.clk(clk), .rst(rst), .en(en_rapido),
         .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
-        .dbg_reg_addr(sel), .dbg_reg_data(rg_f6), .fault_code(fc_f6), .halt(h_f6));   // funct ilegal (memoria vacia)
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f6), .fault_code(fc_f6), .halt(h_f6), .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());   // funct ilegal (memoria vacia)
+
+    wire [31:0] rg_f7, rg_f8, rg_io; wire h_f7, h_f8, h_io; wire [2:0] fc_f7, fc_f8;
+    wire [23:0] hex_io;
+    MIPS_Top #(.INIT_FILE("f7.hex")) u_f7 (.clk(clk), .rst(rst), .en(en_rapido),
+        .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f7), .fault_code(fc_f7), .halt(h_f7),
+        .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());  // sw a SW (solo lectura)
+    MIPS_Top #(.INIT_FILE("f8.hex")) u_f8 (.clk(clk), .rst(rst), .en(en_rapido),
+        .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_f8), .fault_code(fc_f8), .halt(h_f8),
+        .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(), .fb_addr(10'd0), .fb_data());  // lw de 0x4000 (sin registro)
+    MIPS_Top #(.INIT_FILE("prog_io.hex")) u_io (.clk(clk), .rst(rst), .en(en_rapido),
+        .dbg_pc(), .dbg_pc_ir(), .dbg_ir(), .dbg_state(), .dbg_A(), .dbg_B(), .dbg_aluout(), .dbg_mdr(),
+        .dbg_reg_addr(sel), .dbg_reg_data(rg_io), .fault_code(), .halt(h_io),
+        .sw_in(sw_tb), .key_in(key_tb), .cuadros_in(cuad_tb), .hex_reg(hex_io), .fb_addr(10'd1023), .fb_data(fb_io));
+    wire [11:0] fb_io;
 
     integer errores = 0;
     integer k;
@@ -122,9 +141,9 @@ module tb_MIPS_Top;
         check({31'd0, h_f3}, 32'd1, "opcode desconocido detiene");
         check({31'd0, h_f4}, 32'd1, "sw fuera de rango detiene");
         check({31'd0, h_f5}, 32'd1, "PC fuera de la ROM detiene");
-        check(u_f4.u_dmem.ram[0], 32'd0, "sw invalido no escribe la RAM");
-        check(u_main.u_dmem.ram[0], 32'd13, "RAM palabra 0 = 13");
-        check(u_main.u_dmem.ram[1], 32'd7,  "RAM palabra 1 = 7");
+        check(u_f4.u_dmem.u_ram.ram[0], 32'd0, "sw invalido no escribe la RAM");
+        check(u_main.u_dmem.u_ram.ram[0], 32'd13, "RAM palabra 0 = 13");
+        check(u_main.u_dmem.u_ram.ram[1], 32'd7,  "RAM palabra 1 = 7");
         sel = 5'd21; #1;
         check(rg_f1, 32'd0, "f1 no ejecuta lo siguiente");
         check(rg_f2, 32'd0, "f2 no ejecuta lo siguiente");
@@ -146,6 +165,31 @@ module tb_MIPS_Top;
         check({29'd0, fc_f1}, 32'd4, "codigo 4: lw invalido");
         check({29'd0, fc_f2}, 32'd4, "codigo 4: lw no alineado");
         check({29'd0, fc_f4}, 32'd4, "codigo 4: sw invalido");
+
+        // Nuevas fallas (E/S)
+        check({31'd0, h_f7}, 32'd1, "sw a SW (solo lectura) detiene");
+        check({29'd0, fc_f7}, 32'd4, "codigo 4: sw a registro de solo lectura");
+        check({31'd0, h_f8}, 32'd1, "lw de 0x4000 (sin registro) detiene");
+        check({29'd0, fc_f8}, 32'd4, "codigo 4: lw zona E/S sin registro");
+        sel = 5'd21; #1;
+        check(rg_f7, 32'd0, "f7 no ejecuta lo siguiente");
+        check(rg_f8, 32'd0, "f8 no ejecuta lo siguiente");
+
+        // Programa de E/S y framebuffer
+        check({31'd0, h_io}, 32'd0, "prog_io no se detiene");
+        check({8'd0, hex_io}, 32'h0ABC, "sw a HEX llega al registro");
+        sel = 5'd16; #1; check(rg_io, 32'h0ABC, "lw HEX");
+        sel = 5'd17; #1; check(rg_io, 32'h02A5, "lw SW");
+        sel = 5'd18; #1; check(rg_io, 32'd1,    "lw KEY");
+        sel = 5'd19; #1; check(rg_io, 32'h1234, "lw CUADROS");
+        sel = 5'd20; #1; check(rg_io, 32'h0F0F, "lw pixel 0");
+        sel = 5'd21; #1; check(rg_io, 32'h0ABC, "lw ultimo pixel");
+        sel = 5'd22; #1; check(rg_io, 32'h0FFF, "pixel guarda solo 12 bits");
+        sel = 5'd23; #1; check(rg_io, 32'h0ABC, "lw RAM tras leer framebuffer");
+        check(u_io.u_dmem.u_fb.mem[0],    32'h0F0F, "framebuffer[0]");
+        check(u_io.u_dmem.u_fb.mem[1023], 32'h0ABC, "framebuffer[1023]");
+        check(fb_io, 32'h0ABC, "puerto VGA lee el ultimo pixel");
+        check(u_io.u_dmem.u_ram.ram[0], 32'h0ABC, "RAM[0]");
 
         // El reset saca de HALT y limpia registros
         @(negedge clk) rst = 1'b1;
