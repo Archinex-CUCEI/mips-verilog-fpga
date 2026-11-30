@@ -6,8 +6,7 @@ Equipo que entrega: Moisés Sandoval Gallegos y Yamira (yamgtz). Los demás inte
 ## Herramienta
 
 - Asistente de IA: **Claude** (Anthropic), usado desde la app de Claude y en sesiones de trabajo con herramientas (archivos, simulación, ensamblador). Modelo configurado: Claude Sonnet 5.5.
-- Periodo de uso: del 19 al 29 de noviembre de 2026.
-- Quién lo usó: Moisés. `[CONFIRMAR si Yamira también lo usó]`
+- Periodo de uso: del 19 al 29 de noviembre de 2026.`
 
 ## Cómo leer las tablas
 
@@ -22,7 +21,7 @@ Equipo que entrega: Moisés Sandoval Gallegos y Yamira (yamgtz). Los demás inte
 | Banco de registros | `banco_registros.v` | Había una versión propia previa (`BR.v`). `[CONFIRMAR autoría]` | Revisó esa versión y entregó una nueva: reset a 0, `$zero` fijo, habilitación `en`, puertos de depuración. | `tb_banco_registros`, ModelSim |
 | PC y siguiente PC | `pc.v`, `siguiente_pc.v` | Definió la regla de saltos (PC+4, beq, bne, j). | Escribió ambos módulos y el testbench. | `tb_pc`, ModelSim |
 | Memoria de instrucciones | `memoria_instrucciones.v` | Definió el formato (1 byte por dirección, big-endian). | Escribió el módulo y el testbench. | `tb_memoria_instrucciones` |
-| ALU y extensión | `alu.v`, `extension.v` | `[CONFIRMAR]` versión propia de `alu.v` que se revisó. | Revisó `alu.v` propio (el contenido era correcto) y escribió `extension.v` y el testbench. | `tb_alu` |
+| ALU y extensión | `alu.v`, `extension.v` |  versión propia de `alu.v` que se revisó. | Revisó `alu.v` propio (el contenido era correcto) y escribió `extension.v` y el testbench. | `tb_alu` |
 | Control de la ALU | `alu_control.v` | **Escrito por Moisés.** | Solo lo revisó y confirmó que era correcto. | `tb_MIPS_Top` |
 | Unidad de control (FSM) | `control_fsm.v` | Moisés escribió el primer borrador. | Detectó que el borrador ignoraba `en` y avanzaba cada reloj. Reescribió la FSM para las 12 instrucciones, con códigos de falla. | `tb_MIPS_Top` |
 | Procesador completo | `MIPS_Top.v` | Moisés escribió el borrador. | Corrigió la conexión de fallas y agregó los puertos de periféricos y el bus de datos. | `tb_MIPS_Top`, ModelSim |
@@ -47,7 +46,7 @@ Equipo que entrega: Moisés Sandoval Gallegos y Yamira (yamgtz). Los demás inte
 |---|---|---|
 | `acuerdos.md` y `mapa_memoria.md` | Moisés tomó las decisiones. | Claude redactó los documentos. |
 | Explicaciones de Quartus, ModelSim y diagnóstico en placa | Moisés ejecutó cada paso. | Claude indicó los pasos y ayudó a interpretar errores. |
-| Página web, reporte, README | `[YAMIRA completa]` | `[YAMIRA completa]` |
+| Página web, reporte, README | Yamira diseñó la página: definió el estilo visual, la organización de las secciones y el contenido. También agregó elementos que faltaban y que estaban en otras versiones. | Claude revisó la página y corrigió errores (ortografía, redacción y detalles de contenido). También propuso sugerencias para mejorar el contenido, que el equipo evaluó y decidió si aplicar |
 
 ## Estado real del proyecto (resumen honesto)
 

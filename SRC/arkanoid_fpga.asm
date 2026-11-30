@@ -14,7 +14,8 @@
 #   8($zero) = resultado (1 gana | 0 pierde)
 # =====================================================================
 
-.eqv DELAY 6000
+.eqv FRAMES_POR_PASO 3   # 60 cuadros VGA/s / 3 = 20 pasos de bola por segundo
+.eqv CUADROS 0x4010      # registro de E/S: +1 por cuadro VGA (16 bits)
 
 # dir = $gp + 128*y + 4*x     (usa $t9)
 .macro calc_addr(%d, %x, %y)
@@ -42,6 +43,9 @@ main:
     ori   $a3, $zero, 0x00FF         # cian     (ladrillos fila 4)
     ori   $v1, $zero, 0x00F0         # verde    (pala)
     ori   $t8, $zero, 0x000F         # azul     (barra de puntos)
+    ori   $k0, $zero, CUADROS        # direccion del contador de cuadros
+    ori   $k1, $zero, 0xFFFF         # mascara de 16 bits (el contador da la vuelta)
+    lw    $s0, 0($k0)                # ultimo cuadro en que se movio la bola
 
     # ---- Estado inicial ----
     ori   $s1, $zero, 13             # x pala (0..26)
@@ -53,6 +57,7 @@ main:
     ori   $s7, $zero, 3              # vidas
     ori   $t6, $zero, 0              # ladrillos destruidos (para barra de puntos)
     ori   $t7, $zero, 4              # columna actual de barra de puntos (4..31)
+    ori   $t5, $zero, 0              # semilla del generador pseudoaleatorio (zona de golpe en la pala)
 
     # ---- Indicador de vidas (fila 31, columnas 0..2) ----
     sw    $a0, 3968($gp)
@@ -110,16 +115,28 @@ pala_ini_fin:
 
 # ======================= BUCLE PRINCIPAL =======================
 bucle:
-    ori   $t0, $zero, DELAY
-retardo:
-    addiu $t0, $t0, -1
-    beq   $t0, $zero, retardo_fin
-    j     retardo
-retardo_fin:
+    # Ritmo del juego: espera FRAMES_POR_PASO cuadros VGA (el MIPS corre a 50 MHz)
+espera:
+    lw    $t0, 0($k0)
+    subu  $t1, $t0, $s0
+    and   $t1, $t1, $k1              # diferencia modulo 65536
+    ori   $t2, $zero, FRAMES_POR_PASO
+    slt   $t3, $t1, $t2
+    bne   $t3, $zero, espera
+    addu  $s0, $zero, $t0
 
     # ---- Seguimiento automatico suave de la pala (demo autonoma en FPGA) ----
-    # Mueve la pala hacia el centro de la bola ($s2 - 2)
-    addiu $t1, $s2, -2
+    # Mueve la pala hacia la bola desplazada 1 o 4 celdas ($s2 - off). $t5 es un
+    # generador pseudoaleatorio (se actualiza en cada golpe a la pala): su bit 8 elige
+    # golpear con el borde izquierdo o derecho de la pala. Sin esto la bola cae siempre
+    # en la misma zona y se queda en un ciclo sin romper todos los ladrillos.
+    ori   $t2, $zero, 0x100
+    and   $t2, $t5, $t2
+    ori   $t3, $zero, 1
+    beq   $t2, $zero, off_ok
+    ori   $t3, $zero, 4
+off_ok:
+    subu  $t1, $s2, $t3
     slt   $t3, $t1, $s1              # objetivo < x_pala ?
     beq   $t3, $zero, chk_der
     beq   $s1, $zero, sin_mov
@@ -187,6 +204,10 @@ pala_der:
     beq   $t3, $zero, rebote_pala
     j     pierde
 rebote_pala:
+    addu  $t2, $t5, $t5              # $t5 = 5*$t5 + 1  (congruencial lineal)
+    addu  $t2, $t2, $t2
+    addu  $t5, $t5, $t2
+    addiu $t5, $t5, 1
     addiu $s5, $zero, -1
     addu  $t2, $s3, $s5
     addu  $t1, $zero, $s2
