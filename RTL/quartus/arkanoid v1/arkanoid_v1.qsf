@@ -43,20 +43,20 @@ set_global_assignment -name TOP_LEVEL_ENTITY DE10_Top
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 25.1STD.0
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "12:34:04  NOVEMBER 27, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "25.1std.0 Lite Edition"
-set_global_assignment -name VERILOG_FILE RTL_io/vga_sync.v
-set_global_assignment -name VERILOG_FILE RTL_io/vga_fb.v
-set_global_assignment -name VERILOG_FILE RTL_io/framebuffer.v
-set_global_assignment -name VERILOG_FILE RTL_io/de10_utils.v
-set_global_assignment -name VERILOG_FILE RTL_io/DE10_Top.v
-set_global_assignment -name VERILOG_FILE RTL_io/bus_datos.v
-set_global_assignment -name VERILOG_FILE RTL_core/MIPS_Top.v
-set_global_assignment -name VERILOG_FILE RTL_core/memoria_instrucciones.v
-set_global_assignment -name VERILOG_FILE RTL_core/memoria_datos.v
-set_global_assignment -name VERILOG_FILE RTL_core/extension.v
-set_global_assignment -name VERILOG_FILE RTL_core/control_fsm.v
-set_global_assignment -name VERILOG_FILE RTL_core/banco_registros.v
-set_global_assignment -name VERILOG_FILE RTL_core/alu_control.v
-set_global_assignment -name VERILOG_FILE RTL_core/alu.v
+set_global_assignment -name VERILOG_FILE ../../io/vga_sync.v
+set_global_assignment -name VERILOG_FILE ../../io/vga_fb.v
+set_global_assignment -name VERILOG_FILE ../../io/framebuffer.v
+set_global_assignment -name VERILOG_FILE ../../io/de10_utils.v
+set_global_assignment -name VERILOG_FILE ../../io/DE10_Top.v
+set_global_assignment -name VERILOG_FILE ../../io/bus_datos.v
+set_global_assignment -name VERILOG_FILE ../../core/MIPS_Top.v
+set_global_assignment -name VERILOG_FILE ../../core/memoria_instrucciones.v
+set_global_assignment -name VERILOG_FILE ../../core/memoria_datos.v
+set_global_assignment -name VERILOG_FILE ../../core/extension.v
+set_global_assignment -name VERILOG_FILE ../../core/control_fsm.v
+set_global_assignment -name VERILOG_FILE ../../core/banco_registros.v
+set_global_assignment -name VERILOG_FILE ../../core/alu_control.v
+set_global_assignment -name VERILOG_FILE ../../core/alu.v
 set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
 set_global_assignment -name MIN_CORE_JUNCTION_TEMP 0
 set_global_assignment -name MAX_CORE_JUNCTION_TEMP 85
