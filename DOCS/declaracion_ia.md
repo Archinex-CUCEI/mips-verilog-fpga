@@ -59,4 +59,6 @@ Equipo que entrega: Moisés Sandoval Gallegos y Yamira (yamgtz). Los demás inte
 
 - Reconocemos que Claude escribió una parte sustancial del código y de los testbenches listados arriba.
 - No se usó IA para fabricar resultados: las pruebas listadas se ejecutaron en ModelSim y las de placa, en la DE10-Lite.
+- También se uso en la parte de el código para nuestra página web.
+- Y completar la información de algunas tablas
 
